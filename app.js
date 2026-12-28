@@ -56,11 +56,71 @@
     top.hidden = false;
   };
 
-  // ---------- router ----------
-  EX.go = function (name, params) {
-    var scr = EX.screens[name] || EX.screens.home;
-    name = EX.screens[name] ? name : 'home';
+  // ---------- grades ----------
+  // The three grades the home page links to, in the user's order.
+  EX.GRADES = [
+    { id: 'prep1', label: 'امتحانات أولى إعدادي' },
+    { id: 'g5', label: 'امتحانات خامسة ابتدائي' },
+    { id: 'g2', label: 'امتحانات تانية ابتدائي' }
+  ];
+  EX.GRADE_LABEL = {
+    prep1: 'أولى إعدادي', g5: 'خامسة ابتدائي', g2: 'تانية ابتدائي',
+    g4: 'رابعة ابتدائي', prep2: 'تانية إعدادي'
+  };
+  EX.gradeLabel = function (id) { return EX.GRADE_LABEL[id] || 'مواد أخرى'; };
+
+  // ---------- router (hash based: every screen has its own address) ----------
+  // #/                    -> home (three grade cards)
+  // #/grade/<grade>       -> that grade's subject links
+  // #/all                 -> every subject
+  // #/subject/<id>        -> exam setup for one subject
+  // #/subject/<id>/bank   -> question bank review
+  // #/subject/<id>/history-> that subject's results
+  // #/history             -> full history
+  // #/exam                -> live exam session
+  // #/result/<id>         -> one result
+  EX.hashFor = function (name, params) {
     params = params || {};
+    var enc = encodeURIComponent;
+    switch (name) {
+      case 'grade': return '#/grade/' + enc(params.grade || '');
+      case 'all': return '#/all';
+      case 'subject': return '#/subject/' + enc(params.subjectId || '');
+      case 'bank': return '#/subject/' + enc(params.subjectId || '') + '/bank';
+      case 'history':
+        return params.subjectId ? '#/subject/' + enc(params.subjectId) + '/history' : '#/history';
+      case 'exam': return '#/exam';
+      case 'result': return '#/result/' + enc(params.resultId || '');
+      default: return '#/';
+    }
+  };
+
+  EX.parseHash = function (hash) {
+    var h = String(hash || '').replace(/^#/, '');
+    if (!h || h === '/') return { name: 'home', params: {} };
+    var parts = h.split('/').filter(Boolean).map(function (p) {
+      try { return decodeURIComponent(p); } catch (e) { return p; }
+    });
+    if (parts[0] === 'grade') return { name: 'grade', params: { grade: parts[1] || '' } };
+    if (parts[0] === 'all') return { name: 'all', params: {} };
+    if (parts[0] === 'history') return { name: 'history', params: {} };
+    if (parts[0] === 'exam') return { name: 'exam', params: {} };
+    if (parts[0] === 'result') return { name: 'result', params: { resultId: parts[1] || '' } };
+    if (parts[0] === 'subject') {
+      var id = parts[1] || '';
+      var tail = parts[2] || '';
+      if (tail === 'bank') return { name: 'bank', params: { subjectId: id } };
+      if (tail === 'history') return { name: 'history', params: { subjectId: id } };
+      return { name: 'subject', params: { subjectId: id } };
+    }
+    return { name: 'home', params: {} };
+  };
+
+  EX.render = function (route) {
+    var name = route.name;
+    var params = route.params || {};
+    if (!EX.screens[name]) { name = 'home'; params = {}; }
+    var scr = EX.screens[name];
     if (state.route && state.route.name === 'exam' && name !== 'exam' &&
         EX.screens.exam && EX.screens.exam.leave) {
       EX.screens.exam.leave();
@@ -77,9 +137,28 @@
           '<p class="muted">حصل خطأ غير متوقع. جرّب الرجوع ثم المحاولة مرة أخرى.</p>' +
           '<button class="btn btn-primary" type="button" data-retry>إعادة المحاولة</button></section>';
         var b = root.querySelector('[data-retry]');
-        if (b) b.onclick = function () { EX.go(name, params); };
+        if (b) b.onclick = function () { EX.render(route); };
       });
   };
+
+  // Navigate: writes the address, then lets hashchange paint the screen.
+  EX.go = function (name, params) {
+    var h = EX.hashFor(name, params || {});
+    if (location.hash === h) { EX.render(EX.parseHash(h)); return; }
+    try { location.hash = h; } catch (e) { EX.render({ name: name, params: params || {} }); }
+  };
+
+  // Same as go, but replaces the current entry so "back" skips the screen left behind.
+  EX.goReplace = function (name, params) {
+    var h = EX.hashFor(name, params || {});
+    var route = { name: name, params: params || {} };
+    try { history.replaceState(null, '', h); } catch (e) { /* ignore */ }
+    EX.render(route);
+  };
+
+  window.addEventListener('hashchange', function () {
+    EX.render(EX.parseHash(location.hash));
+  });
 
   // ---------- exam session ----------
   EX.sessionStore = {
@@ -186,9 +265,9 @@
       return EX.db.installContent().catch(function () { /* no embedded content */ });
     }).then(function () {
       registerSW();
-      EX.go('home');
+      EX.render(EX.parseHash(location.hash));
     }).catch(function () {
-      EX.go('home');
+      EX.render(EX.parseHash(location.hash));
     });
 
     window.addEventListener('pagehide', function () {

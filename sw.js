@@ -1,5 +1,5 @@
 /* sw.js — precache every asset so the app opens offline (PWA install path). */
-var CACHE = 'exam-app-v2';
+var CACHE = 'exam-app-v3';
 
 var ASSETS = [
   './',

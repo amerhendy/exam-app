@@ -239,12 +239,18 @@
         .then(function () { return api.del('subjects', subjectId); });
     },
 
-    // Seed the embedded content (data.js) on first run. No network, no fetch.
-    installContent: function () {
+    // Seed the embedded content (data.js) on first run, and again when the
+    // embedded content version is newer than what this device already has.
+    installContent: function (force) {
       var data = window.EXAM_DATA;
       if (!data || !Array.isArray(data.subjects)) return Promise.reject(new Error('data-missing'));
-      return api.all('subjects').then(function (existing) {
-        if (existing.length) return { subjects: 0, questions: 0, skipped: true };
+      var version = Number(data.version || 1);
+      return Promise.all([api.all('subjects'), api.getSetting('content.version', 0)]).then(function (res) {
+        var existing = res[0];
+        var stored = Number(res[1] || 0);
+        if (existing.length && stored >= version && !force) {
+          return { subjects: 0, questions: 0, skipped: true };
+        }
         var subjects = [], questions = [];
         data.subjects.forEach(function (raw, si) {
           if (!raw || !raw.name) return;
@@ -252,6 +258,8 @@
           subjects.push({
             id: sid,
             name: raw.name,
+            grade: raw.grade || '',
+            order: si,
             sourceFile: raw.sourceFile || '',
             pdfUrl: raw.pdfUrl || '',
             note: raw.note || '',
@@ -264,8 +272,21 @@
             questions.push(clean);
           });
         });
-        return api.bulkPut('subjects', subjects)
+        var keep = {};
+        subjects.forEach(function (s) { keep[s.id] = true; });
+        var gone = existing.filter(function (s) { return !keep[s.id]; }).map(function (s) { return s.id; });
+        return api.clear('subjects')
+          .then(function () { return api.clear('questions'); })
+          .then(function () {
+            // Results and exams of subjects that no longer ship would dangle.
+            return gone.reduce(function (p, sid) {
+              return p.then(function () { return api.delWhere('exams', function (e) { return e.subjectId === sid; }); })
+                .then(function () { return api.delWhere('results', function (r) { return r.subjectId === sid; }); });
+            }, Promise.resolve());
+          })
+          .then(function () { return api.bulkPut('subjects', subjects); })
           .then(function () { return api.bulkPut('questions', questions); })
+          .then(function () { return api.setSetting('content.version', version); })
           .then(function () { return { subjects: subjects.length, questions: questions.length }; });
       });
     }

@@ -23,7 +23,10 @@ EX.screens = {};
       EX.db.all('exams')
     ]).then(function (r) {
       return {
-        subjects: r[0].sort(byNewest('createdAt')),
+        subjects: r[0].sort(function (a, b) {
+          var d = (a.order || 0) - (b.order || 0);
+          return d !== 0 ? d : byNewest('createdAt')(a, b);
+        }),
         questions: r[1],
         results: r[2].sort(byNewest('finishedAt')),
         exams: r[3].sort(byNewest('createdAt'))
@@ -62,15 +65,48 @@ EX.screens = {};
       '<div class="empty-actions">' + (actions || '') + '</div></section>';
   }
 
-  // ---------------- home ----------------
+  // ---------------- home (landing: three grades) ----------------
+  function subjectCounts(all) {
+    var byGrade = {};
+    all.subjects.forEach(function (sub) {
+      var g = sub.grade || '';
+      var qs = all.questions.filter(function (q) { return q.subjectId === sub.id; }).length;
+      if (!byGrade[g]) byGrade[g] = { subjects: 0, questions: 0 };
+      byGrade[g].subjects++;
+      byGrade[g].questions += qs;
+    });
+    return byGrade;
+  }
+
   EX.screens.home = {
     title: 'الامتحانات',
     mount: function (params, root) {
       EX.setHeader('الامتحانات', { back: false });
 
       return loadAll().then(function (all) {
+        var counts = subjectCounts(all);
         var saved = EX.sessionStore.read();
         var html = '';
+
+        if (!all.subjects.length) {
+          root.innerHTML = emptyCard(
+            'لا توجد مواد بعد',
+            'لم يُثبَّت محتوى التطبيق على هذا الجهاز بعد. أعد تحميل المحتوى للمحاولة مرة أخرى.',
+            '<button class="btn btn-primary" type="button" data-reload>إعادة تحميل المحتوى</button>'
+          );
+          var reloadBtn = root.querySelector('[data-reload]');
+          if (reloadBtn) reloadBtn.onclick = function () {
+            reloadBtn.disabled = true;
+            EX.db.installContent(true).then(function (c) {
+              U.toast('تم تحميل ' + U.num(c.subjects) + ' مادة و' + U.num(c.questions) + ' سؤالًا', 'ok');
+              EX.go('home');
+            }).catch(function () {
+              reloadBtn.disabled = false;
+              U.toast('لا يوجد محتوى مضمّن في التطبيق', 'bad');
+            });
+          };
+          return;
+        }
 
         if (saved) {
           html += '<section class="banner">' +
@@ -82,35 +118,17 @@ EX.screens = {};
             '</div></section>';
         }
 
-        if (!all.subjects.length) {
-          html += emptyCard(
-            'لا توجد مواد بعد',
-            'لم يُثبَّت محتوى التطبيق على هذا الجهاز بعد. أعد تحميل المحتوى للمحاولة مرة أخرى.',
-            '<button class="btn btn-primary" type="button" data-reload>إعادة تحميل المحتوى</button>'
-          );
-        } else {
-          html += '<div class="section-head"><h2>المواد</h2>' +
-            '<span class="muted small">' + U.num(all.subjects.length) + ' مادة</span></div>';
-          html += '<div class="card-list">';
-          all.subjects.forEach(function (s) {
-            var qs = all.questions.filter(function (q) { return q.subjectId === s.id; });
-            var rs = all.results.filter(function (r) { return r.subjectId === s.id; });
-            var last = lastResult(rs);
-            html += '<button class="card subject-card" type="button" data-subject="' + U.esc(s.id) + '">' +
-              '<span class="subject-name">' + U.esc(s.name) + '</span>' +
-              (s.note ? '<span class="subject-note muted">' + U.esc(s.note) + '</span>' : '') +
-              '<span class="subject-meta">' +
-              '<span class="pill">' + U.num(qs.length) + ' سؤالًا</span>' +
-              (last
-                ? '<span class="pill pill-score">آخر نتيجة ' + U.num(last.percent) + '٪</span>' +
-                  '<span class="muted small">' + U.esc(U.fmtDate(last.finishedAt)) + '</span>'
-                : '<span class="muted small">لم تُجرَ امتحانات بعد</span>') +
-              '</span></button>';
-          });
-          html += '</div>';
-          html += '<div class="home-foot"><button class="btn btn-ghost btn-block" type="button" data-history>' +
-            U.icon('list', 18) + ' السجل الكامل</button></div>';
-        }
+        html += '<div class="section-head"><h2>اختر الصف</h2></div>';
+        html += '<div class="grade-list">';
+        EX.GRADES.forEach(function (g) {
+          var c = counts[g.id] || { subjects: 0, questions: 0 };
+          html += '<a class="card grade-card" href="' + U.esc(EX.hashFor('grade', { grade: g.id })) + '">' +
+            '<span class="grade-name">' + U.esc(g.label) + '</span>' +
+            '<span class="grade-meta muted">' + U.num(c.subjects) + ' مواد، ' + U.num(c.questions) + ' سؤالًا</span>' +
+            '</a>';
+        });
+        html += '</div>';
+        html += '<div class="home-foot"><a class="quiet-link" href="' + U.esc(EX.hashFor('all', {})) + '">كل المواد</a></div>';
 
         root.innerHTML = html;
 
@@ -126,22 +144,65 @@ EX.screens = {};
               EX.go('home');
             });
         };
-        var reloadBtn = root.querySelector('[data-reload]');
-        if (reloadBtn) reloadBtn.onclick = function () {
-          reloadBtn.disabled = true;
-          EX.db.installContent().then(function (c) {
-            U.toast('تم تحميل ' + U.num(c.subjects) + ' مادة و' + U.num(c.questions) + ' سؤالًا', 'ok');
-            EX.go('home');
-          }).catch(function () {
-            reloadBtn.disabled = false;
-            U.toast('لا يوجد محتوى مضمّن في التطبيق', 'bad');
-          });
-        };
-        root.querySelectorAll('[data-subject]').forEach(function (b) {
-          b.onclick = function () { EX.go('subject', { subjectId: b.getAttribute('data-subject') }); };
+      });
+    }
+  };
+
+  // ---------------- one grade: a page of subject links ----------------
+  function subjectLink(sub, all) {
+    var n = all.questions.filter(function (q) { return q.subjectId === sub.id; }).length;
+    return '<a class="card subject-card" href="' + U.esc(EX.hashFor('subject', { subjectId: sub.id })) + '">' +
+      '<span class="subject-name">' + U.esc(sub.name) + '</span>' +
+      '<span class="subject-meta"><span class="pill">' + U.num(n) + ' سؤالًا</span></span></a>';
+  }
+
+  EX.screens.grade = {
+    title: 'الصف',
+    mount: function (params, root) {
+      var grade = params.grade || '';
+      return loadAll().then(function (all) {
+        var subs = all.subjects.filter(function (s) { return (s.grade || '') === grade; });
+        var label = 'امتحانات ' + EX.gradeLabel(grade);
+        EX.setHeader(label, { back: true, onBack: function () { EX.go('home'); } });
+
+        if (!subs.length) {
+          root.innerHTML = emptyCard('لا توجد مواد لهذا الصف',
+            'لم تُثبَّت مواد هذا الصف على الجهاز. ارجع للرئيسية واختر صفًا آخر.',
+            '<a class="btn btn-primary" href="' + U.esc(EX.hashFor('home', {})) + '">الرئيسية</a>');
+          return;
+        }
+        root.innerHTML = '<div class="card-list">' +
+          subs.map(function (s) { return subjectLink(s, all); }).join('') + '</div>';
+      });
+    }
+  };
+
+  // ---------------- every subject, grouped by grade ----------------
+  EX.screens.all = {
+    title: 'كل المواد',
+    mount: function (params, root) {
+      return loadAll().then(function (all) {
+        EX.setHeader('كل المواد', { back: true, onBack: function () { EX.go('home'); } });
+        if (!all.subjects.length) {
+          root.innerHTML = emptyCard('لا توجد مواد', 'لم يُثبَّت محتوى التطبيق على هذا الجهاز بعد.', '');
+          return;
+        }
+        var order = ['prep1', 'g5', 'g4', 'g2', 'prep2'];
+        var groups = {};
+        all.subjects.forEach(function (s) {
+          var g = s.grade || '';
+          if (order.indexOf(g) < 0) order.push(g);
+          (groups[g] = groups[g] || []).push(s);
         });
-        var hist = root.querySelector('[data-history]');
-        if (hist) hist.onclick = function () { EX.go('history', {}); };
+        var html = '';
+        order.forEach(function (g) {
+          if (!groups[g]) return;
+          html += '<div class="section-head"><h2>' + U.esc(EX.gradeLabel(g)) + '</h2>' +
+            '<a class="muted small" href="' + U.esc(EX.hashFor('grade', { grade: g })) + '">فتح الصف</a></div>';
+          html += '<div class="card-list">' +
+            groups[g].map(function (s) { return subjectLink(s, all); }).join('') + '</div>';
+        });
+        root.innerHTML = html;
       });
     }
   };
@@ -154,14 +215,19 @@ EX.screens = {};
         if (!data) {
           EX.setHeader('مادة غير موجودة', { back: true });
           root.innerHTML = emptyCard('المادة غير موجودة', 'ربما تم حذفها من لوحة الإدارة.',
-            '<button class="btn btn-primary" type="button" data-home>العودة للرئيسية</button>');
-          root.querySelector('[data-home]').onclick = function () { EX.go('home'); };
+            '<a class="btn btn-primary" href="' + U.esc(EX.hashFor('home', {})) + '">العودة للرئيسية</a>');
           return;
         }
         var s = data.subject;
         var qs = data.questions;
         var counts = countByType(qs);
-        EX.setHeader(s.name, { back: true, onBack: function () { EX.go('home'); } });
+        EX.setHeader(s.name, {
+          back: true,
+          onBack: function () {
+            if (s.grade) EX.go('grade', { grade: s.grade });
+            else EX.go('all');
+          }
+        });
 
         var html = '';
         html += '<section class="card">' +
@@ -568,7 +634,7 @@ EX.screens = {};
           EX.sessionStore.clear();
           EX.state.session = null;
           if (auto) U.toast('انتهى الوقت — تم تسليم الامتحان', 'warn');
-          EX.go('result', { resultId: result.id });
+          EX.goReplace('result', { resultId: result.id });
         }).catch(function () {
           s.finished = false;
           U.toast('تعذر حفظ النتيجة، حاول مرة أخرى', 'bad');

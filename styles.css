@@ -706,3 +706,15 @@ p:last-child { margin-bottom: 0; }
   .modal-backdrop { align-items: center; padding: 24px; }
   .modal { border-radius: 20px; }
 }
+
+/* ---- landing: grade cards + quiet link ---- */
+.grade-list{display:flex;flex-direction:column;gap:14px;margin:14px 0}
+.grade-card{display:flex;flex-direction:column;gap:6px;text-decoration:none;color:inherit;
+  padding:22px 20px;border-radius:22px;border:1px solid var(--line);background:var(--card);
+  box-shadow:0 6px 18px rgba(18,35,63,.07)}
+.grade-card:active{transform:translateY(1px)}
+.grade-name{font-size:26px;font-weight:800;line-height:1.4}
+.grade-meta{font-size:17px}
+.home-foot{display:flex;justify-content:center;margin:22px 0 6px}
+.quiet-link{font-size:18px;color:var(--muted);text-decoration:none;padding:10px 16px;border-radius:14px}
+.quiet-link:active{background:var(--primary-soft)}
